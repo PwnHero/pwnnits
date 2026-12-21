@@ -1,5 +1,7 @@
 <div align="center">
 
+<img src="assets/pwnnits-banner.jpg" alt="PwnNits — Windows monitor brightness control" width="760">
+
 # PwnNits
 
 ### Windows monitor brightness control for Windows 10 and 11, in one 708 KB portable exe

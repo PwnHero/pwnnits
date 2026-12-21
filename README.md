@@ -15,6 +15,8 @@
 
 [Quick start](#quick-start) · [Why PwnNits](#why-pwnnits) · [What it controls](#what-it-can-control) · [Settings](#settings-window) · [Experimental tools](#experimental-tools) · [Hotkeys and CLI](#hotkeys-and-command-line) · [Home Assistant and MQTT](#home-assistant-and-mqtt) · [FAQ](#faq)
 
+**[Overview & Setup Guide (PwnHero Blog)](https://pwnhero.com/resources/blog/pwnnits-windows-monitor-brightness)** · **[Download v0.2.0](https://github.com/PwnHero/pwnnits/releases/download/v0.2.0/PwnNits.exe)** · **[Issues](https://github.com/PwnHero/pwnnits/issues)**
+
 </div>
 
 ---

@@ -973,6 +973,9 @@ impl Engine {
                 return;
             }
         }
+        // Wait briefly for the mouse button release or hotkey key-up to finish;
+        // otherwise Windows immediately wakes the display on the release event.
+        thread::sleep(Duration::from_millis(500));
         // Send SC_MONITORPOWER strictly to our own window (NEVER HWND_BROADCAST, which
         // can disrupt unrelated system utilities and hardware monitors).
         unsafe {

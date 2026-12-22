@@ -15,7 +15,7 @@ use windows::Win32::Graphics::Gdi::{
     SetTextColor, SRCCOPY, TRANSPARENT,
 };
 
-pub const FLYOUT_WIDTH: f32 = 368.0;
+pub const FLYOUT_WIDTH: f32 = 384.0;
 const PAD_X: f32 = 18.0;
 const PAD_TOP: f32 = 14.0;
 const ROW_H: f32 = 58.0;
@@ -62,6 +62,7 @@ pub struct FlyoutView {
     pub osd_mode: bool,
     pub dpi: u32,
     pub hover: Option<FlyoutHit>,
+    pub pressed_footer: Option<FooterBtn>,
     pub drag: Option<usize>,
     pub focus: usize,
     fonts: Option<(u32, HFONT, HFONT, HFONT)>,
@@ -75,6 +76,7 @@ impl FlyoutView {
             osd_mode: false,
             dpi: 96,
             hover: None,
+            pressed_footer: None,
             drag: None,
             focus: 0,
             fonts: None,
@@ -218,7 +220,28 @@ impl FlyoutView {
         }
     }
 
-    fn footer_rects(&self) -> [(FooterBtn, f32, f32, f32, f32); 4] {
+    pub fn brightness_count(&self) -> usize {
+        self.sliders
+            .iter()
+            .filter(|r| r.kind == SliderKind::Brightness)
+            .count()
+    }
+
+    pub fn hover_hint(&self, cfg: &AppConfig) -> Option<&'static str> {
+        match self.hover {
+            Some(FlyoutHit::Footer(FooterBtn::Link)) => Some(if cfg.linked_levels {
+                "Unlink monitor sliders"
+            } else {
+                "Sync all monitors"
+            }),
+            Some(FlyoutHit::Footer(FooterBtn::PowerOff)) => Some("Turn off displays"),
+            Some(FlyoutHit::Footer(FooterBtn::Refresh)) => Some("Refresh displays"),
+            Some(FlyoutHit::Footer(FooterBtn::Settings)) => Some("Open Settings"),
+            _ => None,
+        }
+    }
+
+    fn footer_rects(&self) -> Vec<(FooterBtn, f32, f32, f32, f32)> {
         let (_, total_h) = self.size();
         let s = self.scale();
         let fy = total_h as f32 - FOOTER_H * s + 6.0 * s;
@@ -226,24 +249,26 @@ impl FlyoutView {
         let bw = 34.0 * s;
         let gap = 6.0 * s;
         let right = (FLYOUT_WIDTH - PAD_X) * s;
-        [
-            (FooterBtn::Link, PAD_X * s, fy, PAD_X * s + 96.0 * s, fy + fh),
-            (
-                FooterBtn::PowerOff,
-                right - bw * 3.0 - gap * 2.0,
-                fy,
-                right - bw * 2.0 - gap * 2.0,
-                fy + fh,
-            ),
-            (
-                FooterBtn::Refresh,
-                right - bw * 2.0 - gap,
-                fy,
-                right - bw - gap,
-                fy + fh,
-            ),
-            (FooterBtn::Settings, right - bw, fy, right, fy + fh),
-        ]
+        let mut out = Vec::with_capacity(4);
+        if self.brightness_count() >= 2 {
+            out.push((FooterBtn::Link, PAD_X * s, fy, PAD_X * s + 74.0 * s, fy + fh));
+        }
+        out.push((
+            FooterBtn::PowerOff,
+            right - bw * 3.0 - gap * 2.0,
+            fy,
+            right - bw * 2.0 - gap * 2.0,
+            fy + fh,
+        ));
+        out.push((
+            FooterBtn::Refresh,
+            right - bw * 2.0 - gap,
+            fy,
+            right - bw - gap,
+            fy + fh,
+        ));
+        out.push((FooterBtn::Settings, right - bw, fy, right, fy + fh));
+        out
     }
 
     pub fn hit(&self, x: f32, y: f32) -> Option<FlyoutHit> {
@@ -379,9 +404,12 @@ impl FlyoutView {
 
             for (btn, bx0, by0, bx1, by1) in self.footer_rects() {
                 let hovered = self.hover == Some(FlyoutHit::Footer(btn));
+                let pressed = self.pressed_footer == Some(btn);
                 let active = btn == FooterBtn::Link && cfg.linked_levels;
                 if active {
                     cv.rrect(bx0, by0, bx1, by1, 6.0 * s, t.accent);
+                } else if pressed {
+                    cv.rrect(bx0, by0, bx1, by1, 6.0 * s, t.card_border);
                 } else if hovered {
                     cv.rrect(bx0, by0, bx1, by1, 6.0 * s, t.card_hover);
                 }
@@ -498,30 +526,63 @@ impl FlyoutView {
             }
 
             if !self.osd_mode {
-                let (btn, bx0, by0, bx1, by1) = self.footer_rects()[0];
-                let _ = btn;
-                let mut txt: Vec<u16> = "Link".encode_utf16().collect();
-                let mut lrc = RECT {
-                    left: (bx0 + 30.0 * s) as i32,
-                    top: by0 as i32,
-                    right: bx1 as i32,
-                    bottom: by1 as i32,
-                };
-                SelectObject(dc, HGDIOBJ(f_small.0));
-                SetTextColor(
-                    dc,
-                    colorref(if cfg.linked_levels {
-                        t.accent_text
-                    } else {
-                        t.text
-                    }),
-                );
-                DrawTextW(
-                    dc,
-                    &mut txt,
-                    &mut lrc,
-                    DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX,
-                );
+                let rects = self.footer_rects();
+                let mut hint_left = self.px(PAD_X);
+                let mut hint_top = h - self.px(FOOTER_H) + self.px(6.0);
+                let mut hint_bot = hint_top + self.px(32.0);
+                let mut hint_right = right;
+
+                for &(btn, bx0, by0, bx1, by1) in &rects {
+                    if btn == FooterBtn::Link {
+                        let mut txt: Vec<u16> = "Link".encode_utf16().collect();
+                        let mut lrc = RECT {
+                            left: (bx0 + 28.0 * s) as i32,
+                            top: by0 as i32,
+                            right: bx1 as i32,
+                            bottom: by1 as i32,
+                        };
+                        SelectObject(dc, HGDIOBJ(f_small.0));
+                        SetTextColor(
+                            dc,
+                            colorref(if cfg.linked_levels {
+                                t.accent_text
+                            } else {
+                                t.text
+                            }),
+                        );
+                        DrawTextW(
+                            dc,
+                            &mut txt,
+                            &mut lrc,
+                            DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX,
+                        );
+                        hint_left = (bx1 + 8.0 * s) as i32;
+                    } else if btn == FooterBtn::PowerOff {
+                        hint_right = (bx0 - 8.0 * s) as i32;
+                        hint_top = by0 as i32;
+                        hint_bot = by1 as i32;
+                    }
+                }
+
+                if let Some(hint) = self.hover_hint(cfg) {
+                    if hint_right > hint_left + self.px(20.0) {
+                        let mut htxt: Vec<u16> = hint.encode_utf16().collect();
+                        let mut hrc = RECT {
+                            left: hint_left,
+                            top: hint_top,
+                            right: hint_right,
+                            bottom: hint_bot,
+                        };
+                        SelectObject(dc, HGDIOBJ(f_badge.0));
+                        SetTextColor(dc, colorref(t.sub));
+                        DrawTextW(
+                            dc,
+                            &mut htxt,
+                            &mut hrc,
+                            DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS | DT_NOPREFIX,
+                        );
+                    }
+                }
             }
         }
     }

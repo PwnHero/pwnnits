@@ -4,24 +4,24 @@
 
 # PwnNits
 
-### Windows monitor brightness control for Windows 10 and 11, in one 708 KB portable exe
+### Windows monitor brightness control for Windows 10 and 11, in one 712 KB portable exe
 
 [![Platform](https://img.shields.io/badge/Windows-10%20%2F%2011%20x64-0078D4?style=flat-square)](https://pwnhero.com)
 [![Built with](https://img.shields.io/badge/Built%20with-Rust%20%2B%20Win32-DEA584?style=flat-square)](https://www.rust-lang.org/)
-[![Size](https://img.shields.io/badge/Portable%20EXE-~708%20KB-2EA043?style=flat-square)](#quick-start)
+[![Size](https://img.shields.io/badge/Portable%20EXE-~712%20KB-2EA043?style=flat-square)](#quick-start)
 [![Idle RAM](https://img.shields.io/badge/Idle%20RAM-~0.13%20MB-1F6FEB?style=flat-square)](#why-pwnnits)
 [![Idle CPU](https://img.shields.io/badge/Idle%20CPU-0.00%25-8957E5?style=flat-square)](#why-pwnnits)
 [![Telemetry](https://img.shields.io/badge/Telemetry-None%20%2F%20Offline-57606A?style=flat-square)](#privacy-and-where-settings-live)
 
 [Quick start](#quick-start) · [Why PwnNits](#why-pwnnits) · [What it controls](#what-it-can-control) · [Settings](#settings-window) · [Experimental tools](#experimental-tools) · [Hotkeys and CLI](#hotkeys-and-command-line) · [Home Assistant and MQTT](#home-assistant-and-mqtt) · [FAQ](#faq)
 
-**[Overview & Setup Guide (PwnHero Blog)](https://pwnhero.com/resources/blog/pwnnits-windows-monitor-brightness)** · **[Download v0.2.0](https://github.com/PwnHero/pwnnits/releases/download/v0.2.0/PwnNits.exe)** · **[Issues](https://github.com/PwnHero/pwnnits/issues)**
+**[Overview & Setup Guide (PwnHero Blog)](https://pwnhero.com/resources/blog/pwnnits-windows-monitor-brightness)** · **[Download v0.2.1](https://github.com/PwnHero/pwnnits/releases/download/v0.2.1/PwnNits.exe)** · **[Issues](https://github.com/PwnHero/pwnnits/issues)**
 
 </div>
 
 ---
 
-A tray app that watches for F7 and F8 should not need 400 MB of RAM and six helper processes. Most Windows brightness tools ship a whole browser runtime for a slider, so the tray icon ends up competing with your game for CPU cores and memory bandwidth. That always seemed wasteful to me, so I wrote PwnNits instead: a single portable executable, written in Rust on top of the Win32 API, with no installer and no runtime to install first.
+Adjusting monitor brightness on Windows should not take 400 MB of RAM and six background processes. Most desktop brightness tools bundle an entire browser runtime just to draw a tray slider, leaving a simple utility competing with your games and work for CPU cores and memory bandwidth. That always seemed wasteful to me, so I wrote PwnNits instead: a single portable executable, written in Rust on top of the Win32 API, with no installer and no runtime to install first.
 
 It controls external monitors over DDC/CI, laptop panels over WMI, Windows 11 HDR and SDR content brightness, and software dimming through a capture-excluded overlay for displays that support neither. Idle in the tray it sits at about 0.13 MB of private RAM with 0.00% CPU and no GPU usage at all. Nothing phones home. There is no telemetry, no update checker, and no crash reporter in the binary.
 
@@ -47,7 +47,7 @@ It controls external monitors over DDC/CI, laptop panels over WMI, Windows 11 HD
 You need Windows 10 or Windows 11 on a 64-bit PC. That is the whole list.
 
 1. Run `PwnNits.exe`. No installer, no setup wizard, no admin prompt.
-2. Use <kbd>F8</kbd> and <kbd>F7</kbd> to raise or lower brightness by 5%, scroll on the tray icon, or left-click the tray icon for per-monitor sliders.
+2. Left-click the tray icon for per-monitor sliders, scroll on the tray icon, or use global hotkeys (<kbd>F8</kbd> and <kbd>F7</kbd> by default, both customizable).
 3. Right-click the tray icon and open **Settings** to pick hotkeys, schedules, and which displays to control. Turn on **Start with Windows** there if you want it always running. PwnNits adds itself to the per-user Run key with `--background`, so Windows starts it silently at sign-in.
 
 Launching the exe a second time does not open another copy. A single-instance check forwards the launch to the copy already running in your tray, which is also how the command line flags reach it.
@@ -70,7 +70,7 @@ The measurements below come from Windows 11 x64. They are the reason the app exi
 | CPU scheduling | 1 efficiency core, or the highest-cache P-core, at Low priority | Spread across every core, gaming cores included |
 | Idle threads | 7 | 40 to 90+ |
 | Open handles, idle | ~170 to 180 | 1,000 to 3,000+ |
-| Disk size | ~708 KB, one exe, no DLLs | 150 to 280 MB |
+| Disk size | ~712 KB, one exe, no DLLs | 150 to 280 MB |
 | Network traffic by default | 0 bytes, fully offline | Update checks and analytics |
 
 One caveat, because it fooled me for an afternoon: frame overlays such as RivaTuner Statistics Server (`RTSSHooks64.dll`) inject roughly 50 MB of virtual commit into every Win32 GUI process on Windows. That shows up in some tools as if it were the app's own memory. PwnNits keeps its active private working set near 0.13 MB in Task Manager even with RTSS loaded.
@@ -132,7 +132,7 @@ A few reliability details sit under that table. Stale physical monitor handles r
 
 ## Taskbar flyout and on-screen display
 
-Left-click the tray icon and a high-DPI Fluent flyout opens with one slider per monitor. Brightness is always there. Contrast and volume sliders appear per monitor when you enable them in Settings, along with Linked Levels (one slider drives every display), Turn Off Displays, Refresh, and a shortcut to Settings.
+Left-click the tray icon and a high-DPI Fluent flyout opens with one slider per monitor. Brightness is always there. Contrast and volume sliders appear per monitor when you enable them in Settings, along with footer actions for Turn Off Displays, Refresh, Settings, and Linked Levels (shown automatically on multi-monitor setups). Hovering any footer button shows a short inline description of what it does.
 
 The flyout follows your Windows dark or light mode and system accent color, and it adapts to left-aligned, RTL, and auto-hide taskbars. The keyboard works too: arrow keys, `PageUp` and `PageDown`, `Home` and `End`, `Tab` to move between controls, and `Esc` to close. The mouse wheel scrolls the slider under your cursor.
 
@@ -271,7 +271,7 @@ PwnNits builds with the Rust `stable-x86_64-pc-windows-gnu` toolchain pinned in 
 cargo build --release
 ```
 
-The portable executable lands at `target\release\PwnNits.exe`, about 708 KB, ready to run with no install step.
+The portable executable lands at `target\release\PwnNits.exe`, about 712 KB, ready to run with no install step.
 
 ---
 

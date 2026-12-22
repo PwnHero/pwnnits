@@ -28,8 +28,9 @@ use monitor::{
     CommMethod, DisplayInfo, VCP_CONTRAST, WorkerCmd, WorkerOptions, WorkerReply, spawn_worker,
 };
 use settings_ui::{
-    ExperimentalStatus, SettingsEvent, SettingsWindow, Tab, WM_SETTINGS_CLICK, WM_SETTINGS_HIDE,
-    WM_SETTINGS_KEY, WM_SETTINGS_MOVE, WM_SETTINGS_PAINT, WM_SETTINGS_WHEEL, show_info_box,
+    ExperimentalStatus, SettingsEvent, SettingsWindow, Tab, WM_SETTINGS_CLICK, WM_SETTINGS_DPI,
+    WM_SETTINGS_HIDE, WM_SETTINGS_KEY, WM_SETTINGS_LEAVE, WM_SETTINGS_MOVE, WM_SETTINGS_PAINT,
+    WM_SETTINGS_UP, WM_SETTINGS_WHEEL, show_info_box,
 };
 use std::collections::HashMap;
 use std::ffi::c_void;
@@ -476,7 +477,11 @@ impl App {
                             let val = self.flyout.value_from_x(i, x);
                             self.apply_slider_value(i, val);
                         }
-                        Some(FlyoutHit::Footer(btn)) => self.on_footer_click(btn),
+                        Some(FlyoutHit::Footer(btn)) => {
+                            self.flyout.pressed_footer = Some(btn);
+                            SetCapture(self.hwnd);
+                            self.invalidate_flyout();
+                        }
                         None => {}
                     }
                 }
@@ -509,11 +514,26 @@ impl App {
                     }
                 }
                 WM_LBUTTONUP => {
+                    let (x, y) = mouse_xy(l);
+                    let pressed = self.flyout.pressed_footer.take();
                     let _ = ReleaseCapture();
+                    if let Some(btn) = pressed {
+                        self.invalidate_flyout();
+                        if self.flyout.hit(x, y) == Some(FlyoutHit::Footer(btn)) {
+                            self.on_footer_click(btn);
+                        }
+                    }
                 }
                 WM_CAPTURECHANGED => {
+                    let mut dirty = false;
                     if self.flyout.drag.take().is_some() {
                         self.cfg.save();
+                        dirty = true;
+                    }
+                    if self.flyout.pressed_footer.take().is_some() {
+                        dirty = true;
+                    }
+                    if dirty {
                         self.invalidate_flyout();
                     }
                 }
@@ -545,6 +565,7 @@ impl App {
                             let n = self.flyout.sliders.len();
                             let back = GetKeyState(VK_SHIFT.0 as i32) < 0;
                             self.flyout.focus = if back { (i + n - 1) % n } else { (i + 1) % n };
+                            self.invalidate_flyout();
                         }
                         _ => {}
                     }
@@ -677,6 +698,22 @@ impl App {
                     let (x, y) = mouse_xy(l);
                     if let Some(s) = &mut self.settings {
                         s.on_mouse_move(x, y);
+                    }
+                }
+                WM_SETTINGS_UP => {
+                    if let Some(s) = &mut self.settings {
+                        s.on_mouse_up();
+                    }
+                }
+                WM_SETTINGS_LEAVE => {
+                    if let Some(s) = &mut self.settings {
+                        s.on_mouse_leave();
+                    }
+                }
+                WM_SETTINGS_DPI => {
+                    if let Some(s) = &mut self.settings {
+                        s.dpi = (w.0 as u32).max(96);
+                        s.invalidate();
                     }
                 }
                 WM_SETTINGS_WHEEL => {
@@ -2064,17 +2101,24 @@ impl App {
             let _ = AppendMenuW(menu, MF_STRING | MF_GRAYED, 0, PCWSTR(h_w.as_ptr()));
             let _ = AppendMenuW(menu, MF_SEPARATOR, 0, None);
             let _ = AppendMenuW(menu, MF_STRING, IDM_OPEN, w!("Brightness Sliders"));
-            let _ = AppendMenuW(
-                menu,
-                MF_STRING
-                    | if self.cfg.linked_levels {
-                        MF_CHECKED
-                    } else {
-                        MF_UNCHECKED
-                    },
-                IDM_LINK,
-                w!("Link Brightness Levels"),
-            );
+            let adjustable_count = self
+                .displays
+                .iter()
+                .filter(|d| d.method != CommMethod::None)
+                .count();
+            if adjustable_count >= 2 {
+                let _ = AppendMenuW(
+                    menu,
+                    MF_STRING
+                        | if self.cfg.linked_levels {
+                            MF_CHECKED
+                        } else {
+                            MF_UNCHECKED
+                        },
+                    IDM_LINK,
+                    w!("Link Brightness Levels"),
+                );
+            }
             let _ = AppendMenuW(menu, MF_STRING, IDM_TURNOFF, w!("Turn Off Displays"));
             let _ = AppendMenuW(menu, MF_STRING, IDM_REFRESH, w!("Refresh Monitors"));
 

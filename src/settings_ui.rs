@@ -12,7 +12,7 @@ use crate::sun::{format_minutes, local_now, sun_event_minutes};
 use std::ffi::c_void;
 use std::mem::size_of;
 use windows::core::{BOOL, PCWSTR, w};
-use windows::Win32::Foundation::{HINSTANCE, HWND, LPARAM, LRESULT, RECT, WPARAM};
+use windows::Win32::Foundation::{HINSTANCE, HWND, LPARAM, LRESULT, POINT, RECT, WPARAM};
 use windows::Win32::Graphics::Dwm::{
     DWMWA_USE_IMMERSIVE_DARK_MODE, DWMWA_WINDOW_CORNER_PREFERENCE, DWMWCP_ROUND,
     DwmSetWindowAttribute,
@@ -20,24 +20,35 @@ use windows::Win32::Graphics::Dwm::{
 use windows::Win32::Graphics::Gdi::{
     BI_RGB, BITMAPINFO, BITMAPINFOHEADER, BitBlt, CreateCompatibleDC, CreateDIBSection,
     DIB_RGB_COLORS, DT_CENTER, DT_END_ELLIPSIS, DT_LEFT, DT_NOPREFIX, DT_RIGHT, DT_SINGLELINE,
-    DT_VCENTER, DT_WORDBREAK, DeleteDC, DeleteObject, DrawTextW, HFONT, HGDIOBJ, InvalidateRect,
-    SelectObject, SetBkMode, SetTextColor, SRCCOPY, TRANSPARENT,
+    DT_VCENTER, DT_WORDBREAK, DeleteDC, DeleteObject, DrawTextW, GetMonitorInfoW, HFONT, HGDIOBJ,
+    InvalidateRect, MONITOR_DEFAULTTONEAREST, MONITORINFO, MonitorFromPoint, MonitorFromWindow,
+    SelectObject, SetBkMode, SetTextColor, SRCCOPY, TRANSPARENT, UpdateWindow,
 };
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
-use windows::Win32::UI::HiDpi::GetDpiForWindow;
-use windows::Win32::UI::Input::KeyboardAndMouse::{EnableWindow, SetFocus, VK_ESCAPE, VK_RETURN};
-use windows::Win32::UI::WindowsAndMessaging::{
-    BS_DEFPUSHBUTTON, BS_PUSHBUTTON, CreateWindowExW, DefWindowProcW, DestroyWindow,
-    DispatchMessageW, GetClientRect, GetMessageW, GetSystemMetrics, GetWindowTextW,
-    HICON, HMENU, IDC_ARROW, ICON_BIG, ICON_SMALL, IsWindowVisible, LoadCursorW, MB_ICONINFORMATION,
-    MB_OK, MessageBoxW, PostMessageW, RegisterClassExW, SM_CXSCREEN, SM_CYSCREEN, SW_HIDE, SW_SHOW,
-    SendMessageW, SetForegroundWindow, SetWindowLongPtrW, GetWindowLongPtrW,
-    GWLP_USERDATA, ShowWindow, TranslateMessage, WM_CLOSE, WM_COMMAND, WM_ERASEBKGND, WM_KEYDOWN,
-    WM_LBUTTONDOWN, WM_MOUSEMOVE, WM_MOUSEWHEEL, WM_PAINT, WM_SETFONT, WM_SETICON, WM_SIZE,
-    WM_SYSKEYDOWN, WNDCLASSEXW, WS_BORDER, WS_CAPTION, WS_CHILD, WS_OVERLAPPED,
-    WS_OVERLAPPEDWINDOW, WS_SYSMENU, WS_TABSTOP, WS_VISIBLE, WINDOW_EX_STYLE, WINDOW_STYLE,
-    ES_AUTOHSCROLL, MSG,
+use windows::Win32::UI::HiDpi::{
+    GetDpiForMonitor, GetDpiForSystem, GetDpiForWindow, MDT_EFFECTIVE_DPI,
 };
+use windows::Win32::UI::Input::KeyboardAndMouse::{
+    EnableWindow, ReleaseCapture, SetCapture, SetFocus, TME_LEAVE, TRACKMOUSEEVENT,
+    TrackMouseEvent, VK_DOWN, VK_END, VK_ESCAPE, VK_HOME, VK_NEXT, VK_PRIOR, VK_RETURN, VK_UP,
+};
+use windows::Win32::UI::WindowsAndMessaging::{
+    BS_DEFPUSHBUTTON, BS_PUSHBUTTON, CS_HREDRAW, CS_VREDRAW, CreateWindowExW, DefWindowProcW,
+    DestroyWindow, DispatchMessageW, ES_AUTOHSCROLL, GWLP_USERDATA, GetClientRect, GetCursorPos,
+    GetMessageW, GetSystemMetrics, GetWindowLongPtrW, GetWindowRect, GetWindowTextW, HICON, HMENU,
+    IDC_ARROW, ICON_BIG, ICON_SMALL, IsWindowVisible, LoadCursorW, MB_ICONINFORMATION, MB_OK,
+    MINMAXINFO, MSG, MessageBoxW, PostMessageW, RegisterClassExW, SM_CXSCREEN, SM_CYSCREEN,
+    SW_HIDE, SW_SHOW, SWP_NOACTIVATE, SWP_NOZORDER, SendMessageW, SetForegroundWindow,
+    SetWindowLongPtrW, SetWindowPos, ShowWindow, TranslateMessage, WINDOW_EX_STYLE, WINDOW_STYLE,
+    WM_CAPTURECHANGED, WM_CLOSE, WM_COMMAND, WM_DPICHANGED, WM_ENTERSIZEMOVE, WM_ERASEBKGND,
+    WM_EXITSIZEMOVE, WM_GETMINMAXINFO, WM_KEYDOWN, WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MOUSEMOVE,
+    WM_MOUSEWHEEL, WM_PAINT, WM_SETFONT, WM_SETICON, WM_SIZE, WM_SYSKEYDOWN, WNDCLASSEXW,
+    WS_BORDER, WS_CAPTION, WS_CHILD, WS_OVERLAPPED, WS_OVERLAPPEDWINDOW, WS_SYSMENU, WS_TABSTOP,
+    WS_VISIBLE,
+};
+
+const WM_MOUSELEAVE: u32 = 0x02A3;
+static IN_SIZEMOVE: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 
 const SETTINGS_CLASS: PCWSTR = w!("PwnNits.SettingsWindow");
 const INPUT_DLG_CLASS: PCWSTR = w!("PwnNits.InputDialog");
@@ -215,6 +226,13 @@ pub struct SettingsWindow {
     pub hotkey_ok: Vec<bool>,
     hits: Vec<HitBox>,
     hover_idx: Option<usize>,
+    dragging_scroll: bool,
+    scroll_grab_y: f32,
+    scroll_track_h: f32,
+    scroll_bar_y: f32,
+    scroll_bar_h: f32,
+    last_client_w: f32,
+    last_client_h: f32,
     fonts: Option<(u32, HFONT, HFONT, HFONT, HFONT)>,
     pending_events: Vec<SettingsEvent>,
 }
@@ -225,6 +243,7 @@ impl SettingsWindow {
             let hinst = HINSTANCE::from(GetModuleHandleW(None).ok()?);
             let wc = WNDCLASSEXW {
                 cbSize: size_of::<WNDCLASSEXW>() as u32,
+                style: CS_HREDRAW | CS_VREDRAW,
                 lpfnWndProc: Some(settings_wnd_proc),
                 hInstance: hinst,
                 hIcon: big_icon,
@@ -235,17 +254,45 @@ impl SettingsWindow {
             };
             RegisterClassExW(&wc);
 
-            let w = 900;
-            let h = 660;
-            let sw = GetSystemMetrics(SM_CXSCREEN);
-            let sh = GetSystemMetrics(SM_CYSCREEN);
+            // Scale initial logical size (980x700 DIPs) to the target monitor's actual DPI
+            // and center inside its work area so text is never cramped on High-DPI screens.
+            let mut pt = POINT::default();
+            let _ = GetCursorPos(&mut pt);
+            let hm = MonitorFromPoint(pt, MONITOR_DEFAULTTONEAREST);
+            let mut mi = MONITORINFO {
+                cbSize: size_of::<MONITORINFO>() as u32,
+                ..Default::default()
+            };
+            let has_mi = GetMonitorInfoW(hm, &mut mi).as_bool();
+            let (mut dx, mut dy) = (96u32, 96u32);
+            let target_dpi = if GetDpiForMonitor(hm, MDT_EFFECTIVE_DPI, &mut dx, &mut dy).is_ok() {
+                dx.max(96)
+            } else {
+                GetDpiForSystem().max(96)
+            };
+            let s = target_dpi as f32 / 96.0;
+            let (work_l, work_t, work_w, work_h) = if has_mi {
+                (
+                    mi.rcWork.left,
+                    mi.rcWork.top,
+                    mi.rcWork.right - mi.rcWork.left,
+                    mi.rcWork.bottom - mi.rcWork.top,
+                )
+            } else {
+                (0, 0, GetSystemMetrics(SM_CXSCREEN), GetSystemMetrics(SM_CYSCREEN))
+            };
+            let w = ((980.0 * s).round() as i32).min((work_w - 24).max(640));
+            let h = ((700.0 * s).round() as i32).min((work_h - 24).max(460));
+            let x = work_l + ((work_w - w) / 2).max(0);
+            let y = work_t + ((work_h - h) / 2).max(0);
+
             let hwnd = CreateWindowExW(
                 WINDOW_EX_STYLE(0),
                 SETTINGS_CLASS,
                 w!("PwnNits Settings"),
                 WS_OVERLAPPEDWINDOW,
-                (sw - w) / 2,
-                (sh - h) / 2,
+                x,
+                y,
                 w,
                 h,
                 None,
@@ -285,6 +332,13 @@ impl SettingsWindow {
                 hotkey_ok: Vec::new(),
                 hits: Vec::new(),
                 hover_idx: None,
+                dragging_scroll: false,
+                scroll_grab_y: 0.0,
+                scroll_track_h: 0.0,
+                scroll_bar_y: 0.0,
+                scroll_bar_h: 0.0,
+                last_client_w: w as f32,
+                last_client_h: h as f32,
                 fonts: None,
                 pending_events: Vec::new(),
             })
@@ -346,6 +400,14 @@ impl SettingsWindow {
     }
 
     pub fn on_mouse_move(&mut self, x: f32, y: f32) {
+        if self.dragging_scroll && self.max_scroll > 1.0 && self.scroll_track_h > 1.0 {
+            let s = self.scale();
+            let top_pad = 6.0 * s;
+            let thumb_top = (y - self.scroll_grab_y - top_pad).clamp(0.0, self.scroll_track_h);
+            self.scroll_y = (thumb_top / self.scroll_track_h) * self.max_scroll;
+            self.invalidate();
+            return;
+        }
         let hit = self
             .hits
             .iter()
@@ -356,8 +418,41 @@ impl SettingsWindow {
         }
     }
 
+    pub fn on_mouse_up(&mut self) {
+        if self.dragging_scroll {
+            self.dragging_scroll = false;
+            unsafe {
+                let _ = ReleaseCapture();
+            }
+            self.invalidate();
+        }
+    }
+
+    pub fn on_mouse_leave(&mut self) {
+        if self.hover_idx.take().is_some() {
+            self.invalidate();
+        }
+    }
+
     pub fn on_key_capture(&mut self, vk: u32, cfg: &mut AppConfig) -> bool {
         let Some(idx) = self.recording_hotkey else {
+            if self.max_scroll > 1.0 {
+                let page = (self.last_client_h / self.scale() - 60.0).max(120.0);
+                let next = match vk as u16 {
+                    x if x == VK_DOWN.0 => Some(self.scroll_y + 48.0),
+                    x if x == VK_UP.0 => Some(self.scroll_y - 48.0),
+                    x if x == VK_NEXT.0 => Some(self.scroll_y + page),
+                    x if x == VK_PRIOR.0 => Some(self.scroll_y - page),
+                    x if x == VK_HOME.0 => Some(0.0),
+                    x if x == VK_END.0 => Some(self.max_scroll),
+                    _ => None,
+                };
+                if let Some(target) = next {
+                    self.scroll_y = target.clamp(0.0, self.max_scroll);
+                    self.invalidate();
+                    return true;
+                }
+            }
             return false;
         };
         if vk == VK_ESCAPE.0 as u32 {
@@ -385,6 +480,27 @@ impl SettingsWindow {
     }
 
     pub fn on_click(&mut self, x: f32, y: f32, cfg: &mut AppConfig, displays: &[DisplayInfo]) {
+        // Interactive scrollbar drag / track jump
+        let s = self.scale();
+        if self.max_scroll > 1.0 && x >= self.last_client_w - 16.0 * s {
+            if y >= self.scroll_bar_y && y <= self.scroll_bar_y + self.scroll_bar_h {
+                self.scroll_grab_y = y - self.scroll_bar_y;
+            } else {
+                self.scroll_grab_y = self.scroll_bar_h * 0.5;
+                if self.scroll_track_h > 1.0 {
+                    let top_pad = 6.0 * s;
+                    let thumb_top = (y - self.scroll_grab_y - top_pad).clamp(0.0, self.scroll_track_h);
+                    self.scroll_y = (thumb_top / self.scroll_track_h) * self.max_scroll;
+                }
+            }
+            self.dragging_scroll = true;
+            unsafe {
+                SetCapture(self.hwnd);
+            }
+            self.invalidate();
+            return;
+        }
+
         let Some(action) = self
             .hits
             .iter()
@@ -1151,7 +1267,7 @@ impl SettingsWindow {
             flags: DT_LEFT.0 | DT_VCENTER.0 | DT_SINGLELINE.0 | DT_NOPREFIX.0,
         });
         texts.push(DrawTextCmd {
-            text: "by PwnHero · v0.2".into(),
+            text: "by PwnHero · v0.2.1".into(),
             x0: 56.0 * s,
             y0: 34.0 * s,
             x1: sw - 10.0 * s,
@@ -3488,17 +3604,29 @@ impl SettingsWindow {
         }
 
         // Update scroll bounds & draw sleek scrollbar thumb if needed
+        self.last_client_w = w;
+        self.last_client_h = h;
         let total_content_dip = (y / s) + self.scroll_y + 20.0;
         let view_h_dip = h / s;
         self.max_scroll = (total_content_dip - view_h_dip).max(0.0);
         if self.scroll_y > self.max_scroll {
             self.scroll_y = self.max_scroll;
+            self.invalidate();
         }
         if self.max_scroll > 1.0 {
             let ratio = (view_h_dip / total_content_dip).clamp(0.08, 1.0);
-            let bar_h = h * ratio;
-            let bar_y = (self.scroll_y / self.max_scroll) * (h - bar_h - 12.0 * s) + 6.0 * s;
-            cv.rrect(w - 9.0 * s, bar_y, w - 4.0 * s, bar_y + bar_h, 2.5 * s, t.track);
+            let bar_h = (h * ratio).max(28.0 * s);
+            let track_h = (h - bar_h - 12.0 * s).max(1.0);
+            let bar_y = (self.scroll_y / self.max_scroll) * track_h + 6.0 * s;
+            self.scroll_track_h = track_h;
+            self.scroll_bar_y = bar_y;
+            self.scroll_bar_h = bar_h;
+            let bar_col = if self.dragging_scroll { t.accent } else { t.track };
+            cv.rrect(w - 10.0 * s, bar_y, w - 4.0 * s, bar_y + bar_h, 3.0 * s, bar_col);
+        } else {
+            self.scroll_track_h = 0.0;
+            self.scroll_bar_y = 0.0;
+            self.scroll_bar_h = 0.0;
         }
     }
 }
@@ -3523,6 +3651,9 @@ pub const WM_SETTINGS_MOVE: u32 = windows::Win32::UI::WindowsAndMessaging::WM_AP
 pub const WM_SETTINGS_WHEEL: u32 = windows::Win32::UI::WindowsAndMessaging::WM_APP + 23;
 pub const WM_SETTINGS_KEY: u32 = windows::Win32::UI::WindowsAndMessaging::WM_APP + 24;
 pub const WM_SETTINGS_HIDE: u32 = windows::Win32::UI::WindowsAndMessaging::WM_APP + 25;
+pub const WM_SETTINGS_DPI: u32 = windows::Win32::UI::WindowsAndMessaging::WM_APP + 26;
+pub const WM_SETTINGS_UP: u32 = windows::Win32::UI::WindowsAndMessaging::WM_APP + 27;
+pub const WM_SETTINGS_LEAVE: u32 = windows::Win32::UI::WindowsAndMessaging::WM_APP + 28;
 
 unsafe extern "system" fn settings_wnd_proc(
     hwnd: HWND,
@@ -3536,6 +3667,60 @@ unsafe extern "system" fn settings_wnd_proc(
     }
     match msg {
         WM_ERASEBKGND => LRESULT(1),
+        WM_GETMINMAXINFO => {
+            if lparam.0 != 0 {
+                let mmi = unsafe { &mut *(lparam.0 as *mut MINMAXINFO) };
+                let dpi = unsafe { GetDpiForWindow(hwnd) }.max(96);
+                let s = dpi as f32 / 96.0;
+                let mut min_w = (760.0 * s).round() as i32;
+                let mut min_h = (500.0 * s).round() as i32;
+                let hm = unsafe { MonitorFromWindow(hwnd, MONITOR_DEFAULTTONEAREST) };
+                let mut mi = MONITORINFO {
+                    cbSize: size_of::<MONITORINFO>() as u32,
+                    ..Default::default()
+                };
+                if unsafe { GetMonitorInfoW(hm, &mut mi).as_bool() } {
+                    let ww = (mi.rcWork.right - mi.rcWork.left - 32).max(480);
+                    let wh = (mi.rcWork.bottom - mi.rcWork.top - 32).max(360);
+                    min_w = min_w.min(ww);
+                    min_h = min_h.min(wh);
+                }
+                mmi.ptMinTrackSize.x = min_w;
+                mmi.ptMinTrackSize.y = min_h;
+            }
+            LRESULT(0)
+        }
+        WM_ENTERSIZEMOVE => {
+            IN_SIZEMOVE.store(true, std::sync::atomic::Ordering::Relaxed);
+            unsafe { DefWindowProcW(hwnd, msg, wparam, lparam) }
+        }
+        WM_EXITSIZEMOVE => {
+            IN_SIZEMOVE.store(false, std::sync::atomic::Ordering::Relaxed);
+            unsafe {
+                let _ = InvalidateRect(Some(hwnd), None, false);
+                DefWindowProcW(hwnd, msg, wparam, lparam)
+            }
+        }
+        WM_DPICHANGED => {
+            let new_dpi = wparam.0 & 0xFFFF;
+            unsafe {
+                let _ = PostMessageW(Some(owner), WM_SETTINGS_DPI, WPARAM(new_dpi), LPARAM(0));
+                if lparam.0 != 0 {
+                    let rc = &*(lparam.0 as *const RECT);
+                    let _ = SetWindowPos(
+                        hwnd,
+                        None,
+                        rc.left,
+                        rc.top,
+                        rc.right - rc.left,
+                        rc.bottom - rc.top,
+                        SWP_NOZORDER | SWP_NOACTIVATE,
+                    );
+                }
+                let _ = InvalidateRect(Some(hwnd), None, false);
+            }
+            LRESULT(0)
+        }
         WM_PAINT => {
             unsafe { SendMessageW(owner, WM_SETTINGS_PAINT, Some(WPARAM(0)), Some(LPARAM(0))) };
             LRESULT(0)
@@ -3543,6 +3728,9 @@ unsafe extern "system" fn settings_wnd_proc(
         WM_SIZE => {
             unsafe {
                 let _ = InvalidateRect(Some(hwnd), None, false);
+                if IN_SIZEMOVE.load(std::sync::atomic::Ordering::Relaxed) {
+                    let _ = UpdateWindow(hwnd);
+                }
             }
             LRESULT(0)
         }
@@ -3552,9 +3740,28 @@ unsafe extern "system" fn settings_wnd_proc(
             }
             LRESULT(0)
         }
+        WM_LBUTTONUP | WM_CAPTURECHANGED => {
+            unsafe {
+                let _ = PostMessageW(Some(owner), WM_SETTINGS_UP, WPARAM(0), LPARAM(0));
+            }
+            LRESULT(0)
+        }
         WM_MOUSEMOVE => {
             unsafe {
+                let mut t = TRACKMOUSEEVENT {
+                    cbSize: size_of::<TRACKMOUSEEVENT>() as u32,
+                    dwFlags: TME_LEAVE,
+                    hwndTrack: hwnd,
+                    dwHoverTime: 0,
+                };
+                let _ = TrackMouseEvent(&mut t);
                 let _ = PostMessageW(Some(owner), WM_SETTINGS_MOVE, wparam, lparam);
+            }
+            LRESULT(0)
+        }
+        WM_MOUSELEAVE => {
+            unsafe {
+                let _ = PostMessageW(Some(owner), WM_SETTINGS_LEAVE, WPARAM(0), LPARAM(0));
             }
             LRESULT(0)
         }
@@ -3620,18 +3827,31 @@ fn prompt_text_ex(
         };
         RegisterClassExW(&wc);
 
-        let w = 430;
-        let h = 155;
-        let sw = GetSystemMetrics(SM_CXSCREEN);
-        let sh = GetSystemMetrics(SM_CYSCREEN);
+        let dpi = GetDpiForWindow(parent).max(96);
+        let s = dpi as f32 / 96.0;
+        let px = |v: f32| (v * s).round() as i32;
+
+        let w = px(440.0);
+        let h = px(164.0);
+        let mut prc = RECT::default();
+        let (dx, dy) = if GetWindowRect(parent, &mut prc).is_ok() {
+            (
+                prc.left + (prc.right - prc.left - w) / 2,
+                prc.top + (prc.bottom - prc.top - h) / 2,
+            )
+        } else {
+            let sw = GetSystemMetrics(SM_CXSCREEN);
+            let sh = GetSystemMetrics(SM_CYSCREEN);
+            ((sw - w) / 2, (sh - h) / 2)
+        };
         let title_w = to_wide(title);
         let hwnd = CreateWindowExW(
             WINDOW_EX_STYLE(0),
             INPUT_DLG_CLASS,
             PCWSTR(title_w.as_ptr()),
             WS_OVERLAPPED | WS_CAPTION | WS_SYSMENU,
-            (sw - w) / 2,
-            (sh - h) / 2,
+            dx,
+            dy,
             w,
             h,
             Some(parent),
@@ -3641,17 +3861,17 @@ fn prompt_text_ex(
         )
         .ok()?;
 
-        let font = ui_font(14, w!("Segoe UI"), false);
+        let font = ui_font(px(14.0), w!("Segoe UI"), false);
         let lbl_w = to_wide(label);
         let st = CreateWindowExW(
             WINDOW_EX_STYLE(0),
             w!("STATIC"),
             PCWSTR(lbl_w.as_ptr()),
             WS_CHILD | WS_VISIBLE,
-            16,
-            14,
-            385,
-            24,
+            px(16.0),
+            px(14.0),
+            px(395.0),
+            px(24.0),
             Some(hwnd),
             None,
             Some(hinst),
@@ -3671,10 +3891,10 @@ fn prompt_text_ex(
                 | WS_TABSTOP
                 | WINDOW_STYLE(ES_AUTOHSCROLL as u32)
                 | WINDOW_STYLE(if secret { 0x20 } else { 0 }), // ES_PASSWORD
-            16,
-            44,
-            385,
-            26,
+            px(16.0),
+            px(44.0),
+            px(395.0),
+            px(28.0),
             Some(hwnd),
             Some(HMENU(10 as *mut c_void)),
             Some(hinst),
@@ -3688,10 +3908,10 @@ fn prompt_text_ex(
             w!("BUTTON"),
             w!("OK"),
             WS_CHILD | WS_VISIBLE | WS_TABSTOP | WINDOW_STYLE(BS_DEFPUSHBUTTON as u32),
-            235,
-            82,
-            80,
-            28,
+            px(240.0),
+            px(86.0),
+            px(82.0),
+            px(30.0),
             Some(hwnd),
             Some(HMENU(1 as *mut c_void)),
             Some(hinst),
@@ -3705,10 +3925,10 @@ fn prompt_text_ex(
             w!("BUTTON"),
             w!("Cancel"),
             WS_CHILD | WS_VISIBLE | WS_TABSTOP | WINDOW_STYLE(BS_PUSHBUTTON as u32),
-            322,
-            82,
-            80,
-            28,
+            px(329.0),
+            px(86.0),
+            px(82.0),
+            px(30.0),
             Some(hwnd),
             Some(HMENU(2 as *mut c_void)),
             Some(hinst),

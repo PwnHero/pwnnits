@@ -2,8 +2,8 @@
 1 24 "app.manifest"
 
 1 VERSIONINFO
-FILEVERSION     0,2,0,0
-PRODUCTVERSION  0,2,0,0
+FILEVERSION     0,2,1,0
+PRODUCTVERSION  0,2,1,0
 FILEOS          0x40004
 FILETYPE        0x1
 BEGIN
@@ -13,12 +13,12 @@ BEGIN
         BEGIN
             VALUE "CompanyName",      "PwnHero (pwnhero.com)\0"
             VALUE "FileDescription",  "PwnNits - Ultra-Lightweight Native Monitor Brightness Controller\0"
-            VALUE "FileVersion",      "0.2.0.0\0"
+            VALUE "FileVersion",      "0.2.1.0\0"
             VALUE "InternalName",     "PwnNits\0"
             VALUE "LegalCopyright",   "Copyright (C) PwnHero\0"
             VALUE "OriginalFilename", "PwnNits.exe\0"
             VALUE "ProductName",      "PwnNits\0"
-            VALUE "ProductVersion",   "0.2.0.0\0"
+            VALUE "ProductVersion",   "0.2.1.0\0"
         END
     END
     BLOCK "VarFileInfo"

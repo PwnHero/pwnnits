@@ -269,9 +269,11 @@ PwnNits builds with the Rust `stable-x86_64-pc-windows-gnu` toolchain pinned in 
 
 ```powershell
 cargo build --release
+Copy-Item target\release\PwnNits.exe .\PwnNits.exe -Force
+cargo clean
 ```
 
-The portable executable lands at `target\release\PwnNits.exe`, about 712 KB, ready to run with no install step.
+The portable executable lands at `target\release\PwnNits.exe`, about 712 KB, ready to run with no install step. Running `cargo clean` after copying the exe removes the `target\` build artifacts (~230 MB) so they do not take up disk space.
 
 ---
 

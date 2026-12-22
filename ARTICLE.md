@@ -33,9 +33,11 @@ All of the source is on [GitHub](https://github.com/PwnHero/pwnnits). It builds 
 
 ```powershell
 cargo build --release
+Copy-Item target\release\PwnNits.exe .\PwnNits.exe -Force
+cargo clean
 ```
 
-The compiled binary lands at `target\release\PwnNits.exe`. If you downloaded the release exe instead, verify its SHA256 hash before running it:
+The compiled binary lands at `target\release\PwnNits.exe` (and `cargo clean` removes the temporary `target\` build folder afterward so it does not waste disk space). If you downloaded the release exe instead, verify its SHA256 hash before running it:
 
 ```powershell
 Get-FileHash .\PwnNits.exe -Algorithm SHA256
